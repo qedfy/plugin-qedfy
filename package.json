@@ -1,0 +1,94 @@
+{
+  "name": "@qedfy/plugin-qedfy",
+  "version": "0.1.1",
+  "description": "ElizaOS plugin: pre-execution solvency check before an agent moves USDC on Base \u2014 signed ALLOW/BLOCK verdict (Intel TDX, Ed25519 M4CALL01 receipt verified offline) for 0.25 USDC over x402. Non-custodial, fail-closed.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "elizaos",
+    "elizaos-plugin",
+    "plugin",
+    "x402",
+    "base",
+    "usdc",
+    "treasury",
+    "solvency",
+    "pre-execution",
+    "tee",
+    "ai-agents"
+  ],
+  "homepage": "https://qedfy.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qedfy/plugin-qedfy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/qedfy/plugin-qedfy/issues",
+    "email": "402@qedfy.com"
+  },
+  "author": "QEDFY <402@qedfy.com>",
+  "license": "MIT",
+  "agentConfig": {
+    "pluginType": "elizaos:plugin:1.0.0",
+    "pluginParameters": {
+      "QEDFY_PAYER_PRIVATE_KEY": {
+        "type": "string",
+        "description": "Private key (0x + 64 hex) of a SEPARATE small fee wallet with a few USDC on Base. Never the treasury key. Only needed for QEDFY_PREFLIGHT_CHECK.",
+        "required": false,
+        "sensitive": true
+      },
+      "QEDFY_API_URL": {
+        "type": "string",
+        "description": "Override the gateway (default https://api.qedfy.com).",
+        "required": false
+      },
+      "QEDFY_MAX_PRICE_ATOMS": {
+        "type": "string",
+        "description": "Refuse to pay more than this many USDC atoms per check (default 250000 = 0.25 USDC).",
+        "required": false
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --test-reporter=tap test/plugin.test.mjs",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@x402/evm": "^2.35.0",
+    "@x402/fetch": "^2.35.0",
+    "viem": "^2.58.0"
+  },
+  "peerDependencies": {
+    "@elizaos/core": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@elizaos/core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@elizaos/core": "2.0.5",
+    "typescript": "^5.9.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
