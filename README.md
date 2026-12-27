@@ -2,6 +2,8 @@
 
 [![npm](https://img.shields.io/npm/v/@qedfy/plugin-qedfy)](https://www.npmjs.com/package/@qedfy/plugin-qedfy) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/plugin-qedfy) [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/qedfy/plugin-qedfy/badge)](https://scorecard.dev/viewer/?uri=github.com/qedfy/plugin-qedfy)
 
+⭐ **If QEDFY is useful to you, please star this repository** — it helps other agent builders find it. Try a receipt check in your browser: https://qedfy.com/verify.html
+
 ElizaOS plugin: before your agent sends a USDC payout on Base, get a **signed ALLOW/BLOCK verdict** that the treasury stays at or above its floor.
 
 - Verdict computed inside an Intel TDX enclave (Oasis ROFL), signed with Ed25519 as a 332-byte **M4CALL01** receipt.
@@ -76,3 +78,10 @@ if (!r.safeToExecute) throw new Error("QEDFY: do not execute — " + (r.verdict 
 The verdict is a mathematical check of the numbers you submit; it is not financial, legal or investment advice.
 
 MIT License.
+
+## Documentation
+
+- [FAQ](docs/FAQ.md) — what QEDFY checks, price, verdicts, receipts, “signed once, never twice”
+- [API reference](docs/API.md) — every exported function, type and option
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — every error message and what to do
+- Spec for agents: https://qedfy.com/llms-full.txt · OpenAPI: https://qedfy.com/openapi.json
