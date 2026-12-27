@@ -1,6 +1,6 @@
 # @qedfy/plugin-qedfy
 
-[![npm](https://img.shields.io/npm/v/@qedfy/plugin-qedfy)](https://www.npmjs.com/package/@qedfy/plugin-qedfy) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/plugin-qedfy)
+[![npm](https://img.shields.io/npm/v/@qedfy/plugin-qedfy)](https://www.npmjs.com/package/@qedfy/plugin-qedfy) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/plugin-qedfy) [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/qedfy/plugin-qedfy/badge)](https://scorecard.dev/viewer/?uri=github.com/qedfy/plugin-qedfy)
 
 ElizaOS plugin: before your agent sends a USDC payout on Base, get a **signed ALLOW/BLOCK verdict** that the treasury stays at or above its floor.
 
