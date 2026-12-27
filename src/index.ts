@@ -6,24 +6,27 @@
  *  - QEDFY_MAX_SAFE_PAYOUT  free   largest payout that keeps the reserve above its floor (computed locally)
  *  - QEDFY_PREFLIGHT_CHECK  paid   0.25 USDC over x402 on Base → signed ALLOW/BLOCK verdict + 332-byte M4CALL01
  *                                  receipt, verified offline (Ed25519) before the result is returned.
+ *                                  0.1.2: paid DIRECTLY to the enclave; the payment is signed ONCE and only ever re-sent
+ *                                  (202 settling, 502/503/504, network) — never re-signed (no double payment).
  *
  * Non-custodial: the payer key stays in the agent's own settings (QEDFY_PAYER_PRIVATE_KEY, a separate small
  * fee wallet — never the treasury key). Fail-closed: any error means "do not execute the payout".
  */
 import type { Action, ActionResult, HandlerCallback, IAgentRuntime, Memory, Plugin, State } from "@elizaos/core";
-import { x402Client, wrapFetchWithPayment, decodePaymentResponseHeader } from "@x402/fetch";
-import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { qedfyPaidCall } from "@qedfy/guard";
 import { privateKeyToAccount } from "viem/accounts";
 import { canonical, verifyReceipt, QEDFY_NODE_KEYS, sha256Hex, hexToBytes, type VerifyResult } from "./verify.js";
 
 export { verifyReceipt, canonical, QEDFY_NODE_KEYS } from "./verify.js";
 
 export const QEDFY_API_URL = "https://api.qedfy.com";
+/** Paid calls go here by default: the enclave itself (the gateway may turn a pending payment into a generic 503). */
+export const QEDFY_NODE_URL = "https://p8090.m357.opf-mainnet-rofl-35.rofl.app";
 export const QEDFY_SAFE = "0x06ff39b10ac09d48f391aadec277b6e093676826";
 export const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 export const BASE_NETWORK = "eip155:8453";
 export const DEFAULT_MAX_PRICE_ATOMS = 250000n;
-const UA = "qedfy-plugin-elizaos/0.1.1";
+const UA = "qedfy-plugin-elizaos/0.1.2";
 
 // ---------- amounts: decimal USDC strings → integer micro-USDC, no floats ----------
 const MAX_ATOMS = BigInt(Number.MAX_SAFE_INTEGER);
@@ -55,6 +58,7 @@ const setting = (rt: Getter | undefined, k: string): string | undefined => {
   return env ? String(env) : undefined;
 };
 const apiUrl = (rt?: Getter) => (setting(rt, "QEDFY_API_URL") ?? QEDFY_API_URL).replace(/\/$/, "");
+const payUrl = (rt?: Getter) => (setting(rt, "QEDFY_PAY_URL") ?? QEDFY_NODE_URL).replace(/\/$/, "");
 const maxPrice = (rt?: Getter) => BigInt(setting(rt, "QEDFY_MAX_PRICE_ATOMS") ?? DEFAULT_MAX_PRICE_ATOMS.toString());
 
 const b64json = (s: string) => {
@@ -88,45 +92,44 @@ export interface PreflightOutcome {
   reason?: string;
 }
 
-/** The paid check. Exposed for use outside ElizaOS (scripts, tests). Never throws: errors come back as safeToExecute=false. */
+/**
+ * The paid check. Exposed for use outside ElizaOS (scripts, tests). Never throws: errors come back as safeToExecute=false.
+ * Money path (0.1.2): direct to the enclave (`payUrl`, default QEDFY_NODE_URL). The EIP-3009 authorization is signed
+ * exactly ONCE; on 202 (settling), 502/503/504 or a network error the SAME payment-signature is re-sent for up to
+ * `waitSec` seconds. A USDC nonce settles at most once, so a retry can never charge twice.
+ */
 export async function preflightCheck(opts: {
   reserveAtoms: bigint; floorAtoms: bigint; payoutAtoms: bigint; payerPrivateKey: `0x${string}`;
-  apiUrl?: string; maxPriceAtoms?: bigint; fetch?: typeof fetch; trustedKeys?: readonly string[];
+  payUrl?: string; maxPriceAtoms?: bigint; fetch?: typeof fetch; trustedKeys?: readonly string[]; waitSec?: number;
+  /** @deprecated since 0.1.2 — only used for free reads; payments go to `payUrl`. */
+  apiUrl?: string;
 }): Promise<PreflightOutcome> {
   const f = opts.fetch ?? fetch;
-  const url = (opts.apiUrl ?? QEDFY_API_URL).replace(/\/$/, "") + "/v1/call";
+  const node = (opts.payUrl ?? QEDFY_NODE_URL).replace(/\/v1\/call$/, "").replace(/\/$/, "");
+  const url = node + "/v1/call";
+  const cap = opts.maxPriceAtoms ?? DEFAULT_MAX_PRICE_ATOMS;
   const body = buildCheckRequest(opts.reserveAtoms, opts.floorAtoms, opts.payoutAtoms);
-  let paid = false;
+  let offer: Awaited<ReturnType<typeof checkOffer>>;
+  try { offer = await checkOffer(url, body, cap, f); }
+  catch (e) { return { verdict: null, safeToExecute: false, reason: "error before payment (nothing paid): " + String((e as Error)?.message ?? e) }; }
+  if (!offer.ok) return { verdict: null, safeToExecute: false, reason: "offer rejected, nothing paid: " + offer.reason };
+  const account = privateKeyToAccount(opts.payerPrivateKey);
+  const keys = opts.trustedKeys ?? QEDFY_NODE_KEYS;
+  let r: Awaited<ReturnType<typeof qedfyPaidCall>>;
   try {
-    const offer = await checkOffer(url, body, opts.maxPriceAtoms ?? DEFAULT_MAX_PRICE_ATOMS, f);
-    if (!offer.ok) return { verdict: null, safeToExecute: false, reason: "offer rejected, nothing paid: " + offer.reason };
-    const client = new x402Client();
-    registerExactEvmScheme(client, { signer: privateKeyToAccount(opts.payerPrivateKey) });
-    const pay = wrapFetchWithPayment(f, client);
-    paid = true;
-    const r = await pay(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": UA }, body });
-    const text = await r.text();
-    let tx: string | undefined;
-    try { const pr = r.headers.get("payment-response") ?? r.headers.get("x-payment-response"); if (pr) tx = (decodePaymentResponseHeader(pr) as any)?.transaction; } catch { /* optional */ }
-    if (r.status !== 200) {
-      const pending = r.status === 202 || r.status >= 500;
-      return { verdict: null, safeToExecute: false, tx, reason: `node answered HTTP ${r.status}${pending ? " (payment state unknown — do NOT sign a new payment; retry later with the same request)" : ""}: ${text.slice(0, 200)}` };
-    }
-    const j = JSON.parse(text);
-    const receiptHex: string | undefined = j.m4call01 ?? j.receipt_hex ?? j.receipt?.hex;
-    if (!receiptHex) return { verdict: null, safeToExecute: false, tx, reason: "no M4CALL01 receipt in the answer" };
-    const payer = privateKeyToAccount(opts.payerPrivateKey).address;
-    const v = await verifyReceipt({ receipt_hex: receiptHex, request: body },
-      { trustedKeys: opts.trustedKeys ?? QEDFY_NODE_KEYS, expectedAmountAtoms: Number(offer.amount), expectedPayer: payer });
-    const verdict = v.verdict;
-    return {
-      verdict, safeToExecute: v.valid && verdict === "ALLOW", receiptHex, receiptSha256: v.receiptSha256, verification: v, tx: tx ?? v.fields?.tx,
-      paidAtoms: v.fields ? String(v.fields.amountAtoms) : undefined,
-      reason: v.valid ? undefined : "receipt failed offline verification: " + v.reasons.join("; "),
-    };
+    r = await qedfyPaidCall(body, { feePayer: account, maxPriceAtoms: Number(cap), nodeUrl: node, trustedKeys: keys, fetch: f, waitSec: opts.waitSec });
   } catch (e) {
-    return { verdict: null, safeToExecute: false, reason: (paid ? "error after payment was attempted (state unknown, do NOT retry with a new payment): " : "error before payment: ") + String((e as Error)?.message ?? e) };
+    const m = String((e as Error)?.message ?? e);
+    const before = /nothing charged|expected 402 offer/.test(m);
+    return { verdict: null, safeToExecute: false, reason: before ? "offer rejected, nothing paid: " + m
+      : "no valid receipt — the payment was signed ONCE and NOT re-signed; do NOT sign a new payment for this request (state may be settling): " + m };
   }
+  const v = await verifyReceipt({ receipt_hex: r.receiptHex, request: body }, { trustedKeys: keys, expectedAmountAtoms: Number(offer.amount), expectedPayer: account.address });
+  return {
+    verdict: v.verdict, safeToExecute: v.valid && v.verdict === "ALLOW", receiptHex: r.receiptHex, receiptSha256: v.receiptSha256, verification: v,
+    tx: r.tx ?? v.fields?.tx, paidAtoms: v.fields ? String(v.fields.amountAtoms) : undefined,
+    reason: v.valid ? undefined : "receipt failed offline verification: " + v.reasons.join("; "),
+  };
 }
 
 // ---------- ElizaOS glue ----------
@@ -226,7 +229,7 @@ export const qedfyPreflightCheckAction: Action = {
         reserveAtoms: usdcToAtoms(pick(p, "reserve_usdc", "reserve"), "reserve_usdc"),
         floorAtoms: usdcToAtoms(pick(p, "floor_usdc", "floor"), "floor_usdc"),
         payoutAtoms: usdcToAtoms(pick(p, "payout_usdc", "payout", "amount_usdc"), "payout_usdc"),
-        payerPrivateKey: key as `0x${string}`, apiUrl: apiUrl(runtime as Getter), maxPriceAtoms: maxPrice(runtime as Getter),
+        payerPrivateKey: key as `0x${string}`, payUrl: payUrl(runtime as Getter), maxPriceAtoms: maxPrice(runtime as Getter),
       });
     } catch (e) {
       outcome = { verdict: null, safeToExecute: false, reason: String((e as Error).message) };

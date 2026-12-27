@@ -1,5 +1,7 @@
 # @qedfy/plugin-qedfy
 
+[![npm](https://img.shields.io/npm/v/@qedfy/plugin-qedfy)](https://www.npmjs.com/package/@qedfy/plugin-qedfy) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/qedfy/plugin-qedfy)
+
 ElizaOS plugin: before your agent sends a USDC payout on Base, get a **signed ALLOW/BLOCK verdict** that the treasury stays at or above its floor.
 
 - Verdict computed inside an Intel TDX enclave (Oasis ROFL), signed with Ed25519 as a 332-byte **M4CALL01** receipt.
@@ -39,13 +41,14 @@ Amounts are decimal USDC strings (`"90000"`, `"0.25"`); they are converted to in
 |---|---|---|
 | `QEDFY_PAYER_PRIVATE_KEY` | only for `QEDFY_PREFLIGHT_CHECK` | — |
 | `QEDFY_MAX_PRICE_ATOMS` | no | `250000` (0.25 USDC) — the plugin refuses any offer above this |
-| `QEDFY_API_URL` | no | `https://api.qedfy.com` |
+| `QEDFY_PAY_URL` | no | the enclave `https://p8090.m357.opf-mainnet-rofl-35.rofl.app` — where paid checks go |
+| `QEDFY_API_URL` | no | `https://api.qedfy.com` — free status reads only |
 
 Use a **separate fee wallet** holding a few USDC on Base. Never put the treasury key here.
 
 Before signing anything the plugin checks the 402 offer: network `eip155:8453`, asset USDC (`0x8335…2913`), recipient the QEDFY Safe (`0x06FF…6826`), price ≤ cap. Anything else is refused with nothing paid.
 
-If the node answers with an error **after** a payment was signed, the result says so explicitly: do not sign a new payment; retry later with the same request.
+**Signed once, never twice.** Since 0.1.2 the paid check goes straight to the enclave. The EIP-3009 authorization is signed exactly once; if the answer is 202 (settling), 502/503/504 or a dropped connection, the plugin re-sends the *same* payment signature (up to 90 s). A USDC nonce settles at most once, so a retry cannot charge twice. If there is still no receipt, the result says so explicitly: do not sign a new payment for that request.
 
 ## Use outside ElizaOS
 
