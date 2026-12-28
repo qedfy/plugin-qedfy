@@ -90,7 +90,7 @@
   },
   "devDependencies": {
     "@elizaos/core": "2.0.5",
-    "typescript": "^5.9.0"
+    "typescript": "^7.1.2"
   },
   "publishConfig": {
     "access": "public"
